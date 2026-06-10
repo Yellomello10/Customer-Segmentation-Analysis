@@ -1,0 +1,239 @@
+---
+title: "Customer Segmentation Analysis using K-Means Clustering"
+author: "Data Science Portfolio"
+date: "`r format(Sys.time(), '%B %Y')`"
+output:
+  html_document:
+    theme: flatly
+    toc: true
+    toc_float: true
+    toc_depth: 3
+    number_sections: true
+    code_folding: show
+    fig_caption: true
+    fig_width: 9
+    fig_height: 6
+    df_print: paged
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE, message = FALSE, warning = FALSE,
+  fig.align = "center", fig.retina = 2
+)
+
+# Source utility functions
+source("../scripts/utils.R")
+load_required_packages()
+```
+
+# 1. Introduction
+
+Customer segmentation is a foundational technique in marketing analytics
+and customer relationship management. By grouping customers with similar
+behaviors and characteristics, businesses can:
+
+- **Personalize** offers and communications.
+- **Optimize** marketing spend by targeting high-value segments.
+- **Retain** loyal customers through tailored engagement.
+- **Identify** under-served or under-monetized cohorts.
+
+In this project, we apply **K-Means clustering** to the classic
+*Mall Customer Segmentation* dataset to discover actionable customer
+groups based on **Annual Income** and **Spending Score**.
+
+# 2. Dataset Overview
+
+The dataset contains `r nrow(read.csv("../data/Mall_Customers.csv"))`
+customer records with five attributes:
+
+| Column | Type | Description |
+|---|---|---|
+| `CustomerID` | Integer | Unique customer identifier |
+| `Gender` | Factor | Male / Female |
+| `Age` | Integer | Age in years |
+| `Annual Income (k$)` | Numeric | Annual income in thousands of dollars |
+| `Spending Score (1-100)` | Numeric | Score assigned by the mall (1 = lowest, 100 = highest) |
+
+```{r load-data}
+raw <- load_customer_data("../data/Mall_Customers.csv")
+head(raw)
+```
+
+# 3. Methodology
+
+The analytical pipeline consists of:
+
+1. **Data Cleaning** — handle missing values, duplicates, and outliers.
+2. **Exploratory Data Analysis (EDA)** — understand distributions and
+   relationships.
+3. **Feature Engineering** — select the two behavioral features
+   (`AnnualIncome` and `SpendingScore`) and **standardize** them
+   (z-score) so that K-Means is not biased by scale.
+4. **Optimal-K Selection** — use the **Elbow Method** and
+   **Silhouette Score** to choose the number of clusters.
+5. **K-Means Clustering** — assign each customer to a cluster.
+6. **Visualization** — plot cluster maps, density, and dashboards.
+7. **Business Insights** — name segments, profile them, and recommend
+   marketing actions.
+
+# 4. Data Cleaning
+
+```{r cleaning}
+clean <- clean_customer_data(raw)
+```
+
+The cleaned dataset contains **`r nrow(clean)`** rows and is exported to
+`outputs/cluster_data/clean_data.csv`.
+
+# 5. Exploratory Data Analysis
+
+## 5.1 Gender distribution
+
+```{r eda-gender, echo=FALSE}
+clean$Gender <- as.factor(clean$Gender)
+df_temp <- clean
+ggplot(df_temp, aes(x = Gender, fill = Gender)) +
+  geom_bar(color = "white") +
+  geom_text(stat = "count", aes(label = ..count..), vjust = -0.5) +
+  scale_fill_brewer(palette = "Set2") +
+  labs(title = "Gender Distribution", x = "Gender", y = "Count") +
+  theme_minimal()
+```
+
+## 5.2 Age distribution
+
+```{r eda-age, echo=FALSE}
+ggplot(df_temp, aes(x = Age, fill = Gender)) +
+  geom_histogram(binwidth = 5, color = "white", alpha = 0.85) +
+  scale_fill_brewer(palette = "Set2") +
+  labs(title = "Age Distribution", x = "Age (years)", y = "Count") +
+  theme_minimal()
+```
+
+## 5.3 Annual income distribution
+
+```{r eda-income, echo=FALSE}
+ggplot(df_temp, aes(x = AnnualIncome, fill = Gender)) +
+  geom_histogram(binwidth = 5, color = "white", alpha = 0.85) +
+  scale_fill_brewer(palette = "Set2") +
+  labs(title = "Annual Income Distribution",
+       x = "Annual Income (k$)", y = "Count") +
+  theme_minimal()
+```
+
+## 5.4 Spending score distribution
+
+```{r eda-spend, echo=FALSE}
+ggplot(df_temp, aes(x = SpendingScore, fill = Gender)) +
+  geom_histogram(binwidth = 5, color = "white", alpha = 0.85) +
+  scale_fill_brewer(palette = "Set2") +
+  labs(title = "Spending Score Distribution",
+       x = "Spending Score (1-100)", y = "Count") +
+  theme_minimal()
+```
+
+## 5.5 Correlation matrix
+
+```{r correlation, echo=FALSE}
+numeric_df <- df_temp[, c("Age", "AnnualIncome", "SpendingScore")]
+corr_mat <- cor(numeric_df)
+corrplot(corr_mat, method = "color", type = "upper", addCoef.col = "black",
+         tl.col = "black", number.cex = 1.0,
+         col = colorRampPalette(c("#6D9EC1", "white", "#E46726"))(200),
+         title = "Correlation Matrix", mar = c(0, 0, 2, 0))
+```
+
+# 6. Cluster Analysis
+
+## 6.1 Why these two features?
+
+We use **Annual Income** and **Spending Score** because they are the
+two direct behavioral signals of customer value:
+
+- **Income** = *ability to spend* (financial capacity)
+- **Spending Score** = *willingness to spend* (engagement)
+
+Age and Gender are *demographic* and add little additional structure to
+the well-known 5-cluster solution of this dataset.
+
+## 6.2 Standardization
+
+K-Means is a distance-based algorithm, so we standardize the features
+to `mean = 0, sd = 1` to ensure both axes contribute equally.
+
+## 6.3 Optimal-K: Elbow and Silhouette
+
+```{r optimal-k}
+feats <- prepare_features(df_temp)
+opt <- find_optimal_clusters(feats$scaled)
+```
+
+The recommended value of `k` is **`r opt$recommended_k`**.
+
+## 6.4 K-Means clustering
+
+```{r clustering}
+results <- perform_clustering(df_temp, feats$scaled,
+                              k = opt$recommended_k)
+```
+
+# 7. Visualizations
+
+## 7.1 Cluster map (Income vs Spending)
+
+```{r vis-scatter, echo=FALSE}
+df_clu <- results$data
+df_clu$Cluster <- as.factor(df_clu$Cluster)
+generate_all_visualizations(df_clu)
+knitr::include_graphics("../outputs/charts/cluster_scatter.png")
+```
+
+## 7.2 Cluster density
+
+```{r vis-density, echo=FALSE}
+knitr::include_graphics("../outputs/charts/cluster_density.png")
+```
+
+## 7.3 Cluster distribution
+
+```{r vis-dist, echo=FALSE}
+knitr::include_graphics("../outputs/charts/cluster_distribution.png")
+```
+
+## 7.4 Cluster summary dashboard
+
+```{r vis-dash, echo=FALSE}
+knitr::include_graphics("../outputs/charts/cluster_summary_dashboard.png")
+```
+
+# 8. Business Recommendations
+
+```{r insights, echo=FALSE}
+segs <- generate_business_insights(df_clu)
+knitr::kable(segs[, c("Cluster", "SegmentName", "Count", "Share",
+                      "AvgAge", "AvgIncome", "AvgSpending")])
+```
+
+The full business insights report is available in
+`outputs/reports/business_insights.txt`.
+
+# 9. Conclusion
+
+K-Means clustering successfully identified **five distinct, actionable
+customer segments** in the Mall Customer dataset:
+
+1. **High Value Customers** — focus retention and VIP programs.
+2. **Premium Cautious Shoppers** — convert with quality-driven offers.
+3. **Potential Loyalists** — engage and grow with loyalty rewards.
+4. **Budget Customers** — drive volume through value offers.
+5. **Average Customers** — maintain service and cross-sell.
+
+By implementing segment-specific marketing playbooks, the business can
+improve ROI, deepen customer relationships, and unlock hidden revenue.
+
+---
+
+*This report was generated automatically using R Markdown. All charts
+and tables are reproducible by running `run_project.R` from the project
+root.*
